@@ -1,0 +1,14 @@
+{
+  "name": "stackhub-auth",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=24"},
+  "scripts": {
+    "test": "node --test",
+    "block": "node prepare.mjs",
+    "check:block": "node prepare.mjs --check"
+  },
+  "dependencies": {"jose": "6.2.15"},
+  "devDependencies": {"esbuild": "0.28.2"}
+}
