@@ -51,7 +51,9 @@ export function workosDevice(issuer, clientId, fetcher = fetch) {
           typeof payload.sub !== "string" || !payload.sub || payload.sub.length > 255 ||
           typeof payload.email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(payload.email) ||
           payload.email.length > 254 || payload.email_verified !== true) throw new Error("Unverified identity");
-      return { status: "approved", identity: {
+      const proof = typeof body.access_token === "string" && body.access_token.length <= 16384
+        ? body.access_token : undefined;
+      return { status: "approved", proof, identity: {
         issuer, subject: payload.sub, email: payload.email,
         name: typeof payload.name === "string" ? payload.name.slice(0, 150) : payload.email,
       } };

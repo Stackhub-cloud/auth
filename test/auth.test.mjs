@@ -24,7 +24,7 @@ test("one component owns login, private session checks, and revocable logout", a
       async poll(device) {
         assert.equal(device, "kept-on-server");
         polls++;
-        return approved ? { status: "approved", identity } : { status: "pending" };
+        return approved ? { status: "approved", identity, proof: "fixture-proof" } : { status: "pending" };
       },
     },
   }).listen(0, "127.0.0.1");
@@ -63,6 +63,11 @@ test("one component owns login, private session checks, and revocable logout", a
   assert.equal((await session(signedIn, "wrong")).status, 404);
   assert.equal((await session("")).status, 401);
   assert.deepEqual(await (await session(signedIn)).json(), identity);
+  const proofResponse = await request("/session?proof=1", {
+    headers: { cookie: signedIn, Authorization: "Bearer " + routerKey },
+  });
+  assert.deepEqual(await proofResponse.json(), { ...identity, proof: "fixture-proof" });
+  assert.equal((await request("/session?proof=1", { headers: { cookie: signedIn } })).status, 404);
 
   assert.equal((await request("/logout", { headers: { cookie: signedIn } })).status, 200);
   assert.equal((await session(signedIn)).status, 200, "a GET never signs the user out");
@@ -99,7 +104,9 @@ test("WorkOS must sign a verified identity for the configured issuer and public 
     return Response.json({ id_token: id, access_token: "not returned to the browser" });
   });
   assert.equal((await provider.start()).device, "fixture");
-  assert.deepEqual(await provider.poll("fixture"), { status: "approved", identity });
+  assert.deepEqual(await provider.poll("fixture"), {
+    status: "approved", identity, proof: "not returned to the browser",
+  });
   audience = "client_other";
   await assert.rejects(provider.poll("fixture"));
   audience = clientId;

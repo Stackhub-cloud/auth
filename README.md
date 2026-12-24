@@ -46,4 +46,6 @@ npm run check:block
 ```
 
 The generated `.block` and `.stack` use the stock Node 24 image. Run
-`npm run block` after changing the component; no custom image is required.
+`npm run block` after changing the component. The Inbox preview workflow
+builds the `Dockerfile` for AMD64 and ARM64 to publish a prebundled image.
+For a local image build, run `node prepare.mjs --bundle` before `docker build`.

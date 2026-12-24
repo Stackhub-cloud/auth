@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
@@ -15,6 +15,11 @@ const { outputFiles } = await build({
   legalComments: "inline",
   write: false,
 });
+if (process.argv[2] === "--bundle") {
+  await mkdir(new URL("dist/", root), { recursive: true });
+  await writeFile(new URL("dist/main.mjs", root), outputFiles[0].contents);
+  process.exit(0);
+}
 const image = "node:24-alpine";
 const bundle = Buffer.from(outputFiles[0].contents).toString("base64");
 if (bundle.length > 95000) throw new Error("Auth bundle is too large for a single container environment entry");

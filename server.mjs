@@ -76,7 +76,7 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, afterLogi
     });
     try {
       // No query parameter controls a redirect or selects a user session.
-      const path = (req.url || "").split("?")[0];
+      const [path, query] = (req.url || "").split("?");
       if (!["/login", "/logout", "/session", "/health"].includes(path)) return write(404);
       const time = now();
       for (const records of [attempts, sessions]) {
@@ -93,7 +93,8 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, afterLogi
         if (!session) return json(401, { error: "not_signed_in" });
         const identityHeaders = { "X-StackHub-Subject": encodeURIComponent(session.identity.subject),
           "X-StackHub-Issuer": session.identity.issuer };
-        return json(200, session.identity, identityHeaders);
+        const proof = query === "proof=1" ? session.proof : undefined;
+        return json(200, { ...session.identity, ...(proof && { proof }) }, identityHeaders);
       }
       if (req.method === "GET") {
         if (path === "/logout") return page(200, "Sign out of StackHub", form("/logout", "Sign out", "logout"));
@@ -161,7 +162,7 @@ setTimeout(poll,${issued.interval * 1000})</script><p><a href="/login">Start aga
       if (result.status !== "approved" || sessions.size >= 4096) return failed();
       if (sessionToken) sessions.delete(key(sessionToken));
       const token = random();
-      sessions.set(key(token), { identity: result.identity, expires: now() + sessionTTL * 1000 });
+      sessions.set(key(token), { identity: result.identity, proof: result.proof, expires: now() + sessionTTL * 1000 });
       const headers = { "Set-Cookie": [setCookie(sessionName, token, sessionTTL), setCookie(attemptName, "", 0)] };
       return action === "check"
         ? write(303, "", { ...headers, Location: loginReturn })
