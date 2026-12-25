@@ -72,7 +72,8 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
       const nonce = random();
       return write(200, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in</title><form hidden method="post" action="${escape(handoff.start)}"><input type="hidden" name="attempt" value="${escape(handoff.attempt)}"></form><script nonce="${nonce}">document.forms[0].submit()</script><noscript>Enable JavaScript to sign in to ${app}.</noscript></html>`, {
         "Content-Type": "text/html; charset=utf-8",
-        "Content-Security-Policy": `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; script-src 'nonce-${nonce}'; form-action ${new URL(handoff.start).origin} ${handoff.issuer}`,
+        // Chrome also checks the form's redirects, including the callback to this stack.
+        "Content-Security-Policy": `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; script-src 'nonce-${nonce}'; form-action 'self' ${new URL(handoff.start).origin} ${handoff.issuer}`,
         "Referrer-Policy": "origin",
         "Set-Cookie": [setCookie(attemptName, token, attemptTTL)],
       });

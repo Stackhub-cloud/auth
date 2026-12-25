@@ -53,6 +53,9 @@ test("one component owns login, private session checks, and revocable logout", a
   const start = await request("/login");
   assert.equal(start.status, 200);
   assert.equal(start.headers.get("referrer-policy"), "origin");
+  const formAction = start.headers.get("content-security-policy").split(";")
+    .map(value => value.trim()).find(value => value.startsWith("form-action "));
+  assert.equal(formAction, `form-action 'self' ${broker} ${issuer}`);
   const html = await start.text();
   assert.ok(html.includes(`method="post" action="${startURL}"`));
   assert.ok(html.includes(brokerAttempt));
