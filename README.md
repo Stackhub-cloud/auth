@@ -1,13 +1,13 @@
 # StackHub Auth
 
 One mountable authentication component for Microstacks. It uses public
-WorkOS Connect with authorization code and PKCE. Users sign in on hosted
-AuthKit with the methods enabled by the publisher. The app does not ask for
-a device code and needs no WorkOS client secret.
+WorkOS Connect with authorization code and PKCE via StackHub's public
+callback. Users sign in on hosted AuthKit using the enabled methods. The app
+doesn't ask for a device code and needs no WorkOS client secret.
 
 | Route | Caller | Behavior |
 | --- | --- | --- |
-| `GET /login` | Browser | Redirect straight to AuthKit or receive its verified callback |
+| `GET /login` | Browser | Start hosted sign-in or receive the one-time StackHub handoff |
 | `GET /logout`, `POST /logout` | Browser | Show confirmation, then revoke the session and clear cookies |
 | `GET /session` | Router or app over a private route | Verify a session and return the verified issuer, subject, and email |
 | `GET /health` | Private runtime check | Check that the service is running |
@@ -22,15 +22,16 @@ that manifest when mounting a repository.
 ## Runtime config
 
 - `STACK_AUTH_PUBLIC_ORIGIN`: the exact HTTPS origin, such as `https://inbox.microstacks.local`. HTTP is accepted only for literal loopback development.
+- `STACK_AUTH_BROKER_ORIGIN`: the public HTTPS StackHub origin serving the Inbox sign-in handoff.
 - `STACK_AUTH_WORKOS_ISSUER`: the WorkOS AuthKit HTTPS origin.
-- `STACK_AUTH_WORKOS_CLIENT_ID`: the public WorkOS Connect OAuth client ID.
 - `STACK_AUTH_APP_NAME`: app name shown on the sign-out page.
 - `STACK_AUTH_ROUTER_KEY`: a random 32-byte key, encoded as base64url, provided through the stack's secret provider. Only the router and auth component need it.
 - `STACK_AUTH_AFTER_LOGIN`, `STACK_AUTH_AFTER_LOGOUT`: fixed local return paths, defaulting to `/`. Set these to app session bridge paths when an app needs to create its own session or clear local cached data.
 
-In the WorkOS Dashboard, register the exact public origin plus `/login`
-on the Connect client, e.g. `https://inbox.microstacks.local/login`. The
-publisher sets this once per supported browser origin, not per install.
+In the WorkOS Dashboard, register the public StackHub callback
+`/api/inbox/sign-in/callback` on the Inbox Connect client. Do not register the
+local app origin with WorkOS. The StackHub service is configured to return
+the browser to the canonical local Inbox URL, never a URL supplied in the request.
 
 Keep `/session` private. Pass the browser cookie and the router key as
 `Authorization: Bearer …` to that endpoint. Only trust identity headers from

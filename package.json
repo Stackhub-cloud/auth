@@ -9,6 +9,5 @@
     "block": "node prepare.mjs",
     "check:block": "node prepare.mjs --check"
   },
-  "dependencies": {"jose": "6.2.15"},
   "devDependencies": {"esbuild": "0.28.2"}
 }

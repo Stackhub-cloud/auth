@@ -1,9 +1,9 @@
 import { createAuthServer } from "./server.mjs";
-import { workosBrowser } from "./workos.mjs";
+import { stackhubSignIn } from "./stackhub.mjs";
 
 const env = process.env;
 createAuthServer({
-  provider: workosBrowser(env.STACK_AUTH_WORKOS_ISSUER, env.STACK_AUTH_WORKOS_CLIENT_ID),
+  provider: stackhubSignIn(env.STACK_AUTH_BROKER_ORIGIN, env.STACK_AUTH_WORKOS_ISSUER),
   appName: env.STACK_AUTH_APP_NAME,
   publicOrigin: env.STACK_AUTH_PUBLIC_ORIGIN,
   sessionKey: env.STACK_AUTH_ROUTER_KEY,

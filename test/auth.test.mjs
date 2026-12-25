@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { test } from "node:test";
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { createAuthServer } from "../server.mjs";
-import { workosBrowser } from "../workos.mjs";
+import { stackhubSignIn } from "../stackhub.mjs";
 
 const routerKey = "test-only-router-key-012345678901234567890123";
 const issuer = "https://stackhub-test.authkit.app";
+const broker = "https://stackhub.example.test";
+const ticket = "T".repeat(43);
 const identity = { issuer, subject: "user_fixture", email: "user@example.test", name: "User" };
 const pair = (response, prefix) => response.headers.getSetCookie().find(value => value.startsWith(prefix))?.split(";")[0];
 
@@ -21,14 +22,12 @@ test("one component owns login, private session checks, and revocable logout", a
   const server = createAuthServer({
     publicOrigin, appName: "Inbox", sessionKey: routerKey, afterLogout: "/app/clear-session", now: () => time,
     provider: {
-      issuer,
-      authorize(options) {
+      async authorize(options) {
         current = options;
-        return issuer + "/oauth2/authorize?state=" + options.state;
+        return broker + "/api/inbox/sign-in/start?attempt=fixture";
       },
       async exchange(options) {
-        const { state, ...expected } = current;
-        assert.deepEqual(options, { ...expected, code: "fixture-code" });
+        assert.deepEqual(options, { ...current, ticket });
         exchanges++;
         return { identity, proof: "fixture-proof" };
       },
@@ -51,23 +50,21 @@ test("one component owns login, private session checks, and revocable logout", a
   assert.equal((await post("/login", "start")).status, 405);
   const start = await request("/login");
   assert.equal(start.status, 303);
-  assert.equal(new URL(start.headers.get("location")).origin, issuer);
+  assert.equal(new URL(start.headers.get("location")).origin, broker);
   assert.match(start.headers.getSetCookie()[0], /HttpOnly; SameSite=Lax; Secure/);
   const attempt = pair(start, "__Host-stackhub_attempt=");
-  assert.equal(current.callback, publicOrigin + "/login");
-  const complete = (state, from, cookie = attempt) => request("/login?" + new URLSearchParams({
-    code: "fixture-code", state, iss: from,
+  const complete = (state, value = ticket, cookie = attempt) => request("/login?" + new URLSearchParams({
+    ticket: value, state,
   }), { headers: { cookie } });
-  for (const result of [await complete("other", issuer), await complete(current.state, "https://wrong.example"),
-    await complete(current.state, issuer, "")]) {
+  for (const result of [await complete("other"), await complete(current.state, ticket, "")]) {
     assert.equal(result.headers.get("location"), "/login?retry=1");
   }
   assert.equal(exchanges, 0);
-  const done = await complete(current.state, issuer);
+  const done = await complete(current.state);
   assert.equal(done.headers.get("location"), "/");
   const signedIn = pair(done, "__Host-stackhub_session=");
   assert.ok(signedIn);
-  assert.equal((await complete(current.state, issuer)).headers.get("location"), "/login?retry=1");
+  assert.equal((await complete(current.state)).headers.get("location"), "/login?retry=1");
   assert.equal(exchanges, 1);
   assert.equal((await request("/login", { headers: { cookie: signedIn } })).headers.get("location"), "/");
   assert.equal((await session(signedIn, "wrong")).status, 404);
@@ -98,54 +95,32 @@ test("one component owns login, private session checks, and revocable logout", a
   assert.match(explicit.headers.getSetCookie()[1], /stackhub_signed_out=;.*Max-Age=0/);
   const expiring = pair(await request("/login"), "__Host-stackhub_attempt=");
   time += 600001;
-  assert.equal((await complete(current.state, issuer, expiring)).headers.get("location"), "/login?retry=1");
+  assert.equal((await complete(current.state, ticket, expiring)).headers.get("location"), "/login?retry=1");
   assert.equal(exchanges, 1);
 });
 
-test("WorkOS must sign a verified identity for the configured issuer and public client", async () => {
-  const clientId = "client_fixture";
-  const { publicKey, privateKey } = await generateKeyPair("RS256");
-  const jwk = { ...await exportJWK(publicKey), kid: "fixture" };
-  let audience = clientId;
-  let verified = true;
-  const request = { callback: "https://inbox.microstacks.local/login", state: "state-fixture", nonce: "nonce-fixture", verifier: "verifier-fixture" };
-  let nonce = request.nonce;
-  const provider = workosBrowser(issuer, clientId, async (address, options) => {
-    const url = new URL(address);
-    assert.equal(url.origin, issuer);
+test("the browser receives only a StackHub start URL and redemption returns a vetted identity", async () => {
+  const attempt = "A".repeat(43);
+  const state = "S".repeat(43);
+  const verifier = "V".repeat(43);
+  let details = identity;
+  const provider = stackhubSignIn(broker, issuer, async (target, options) => {
+    const url = new URL(target);
+    assert.equal(url.origin, broker);
     assert.equal(options.redirect, "error");
-    if (url.pathname === "/oauth2/jwks") return Response.json({ keys: [jwk] });
-    assert.equal(options.body.get("client_id"), clientId);
-    assert.equal(options.body.has("client_secret"), false);
-    assert.equal(url.pathname, "/oauth2/token");
-    assert.equal(options.body.get("grant_type"), "authorization_code");
-    assert.equal(options.body.get("code"), "fixture-code");
-    assert.equal(options.body.get("code_verifier"), request.verifier);
-    assert.equal(options.body.get("redirect_uri"), request.callback);
-    const id = await new SignJWT({ email: identity.email, email_verified: verified, name: "User", nonce })
-      .setProtectedHeader({ alg: "RS256", kid: "fixture" })
-      .setIssuer(issuer).setSubject(identity.subject).setAudience(audience).setIssuedAt().setExpirationTime("5m")
-      .sign(privateKey);
-    return Response.json({ id_token: id, access_token: "not returned to the browser" });
+    if (url.pathname === "/api/inbox/sign-in/attempts") {
+      assert.deepEqual(JSON.parse(options.body), { state,
+        challenge: createHash("sha256").update(verifier).digest("base64url") });
+      return Response.json({ attempt });
+    }
+    assert.equal(url.pathname, "/api/inbox/sign-in/redeem");
+    assert.deepEqual(JSON.parse(options.body), { ticket, state, verifier });
+    return Response.json({ identity: details, proof: "fixture-proof" });
   });
-  const target = new URL(provider.authorize(request));
-  assert.equal(target.pathname, "/oauth2/authorize");
-  assert.equal(target.searchParams.get("nonce"), request.nonce);
-  assert.equal(target.searchParams.get("code_challenge_method"), "S256");
-  assert.equal(target.searchParams.get("code_challenge"), createHash("sha256").update(request.verifier).digest("base64url"));
-  assert.equal(target.searchParams.has("code_verifier"), false);
-  const exchange = () => provider.exchange({ ...request, code: "fixture-code" });
-  assert.deepEqual(await exchange(), {
-    identity, proof: "not returned to the browser",
-  });
-  audience = "client_other";
-  await assert.rejects(exchange());
-  audience = clientId;
-  verified = false;
-  await assert.rejects(exchange(), /Unverified/);
-  verified = true;
-  nonce = "other-nonce";
-  await assert.rejects(exchange(), /Unverified/);
+  assert.equal(await provider.authorize({ state, verifier }), `${broker}/api/inbox/sign-in/start?attempt=${attempt}`);
+  assert.deepEqual(await provider.exchange({ ticket, state, verifier }), { identity, proof: "fixture-proof" });
+  details = { ...identity, issuer: "https://other.example.test" };
+  await assert.rejects(provider.exchange({ ticket, state, verifier }), /Invalid StackHub identity/);
 });
 
 test("session startup requires a private key and same-origin return paths", () => {

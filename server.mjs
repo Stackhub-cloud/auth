@@ -58,7 +58,6 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
   const expected = digest(`Bearer ${sessionKey}`);
   const loginReturn = localPath(afterLogin, publicOrigin);
   const logoutReturn = localPath(afterLogout, publicOrigin);
-  const callback = new URL("/login", origin).href;
   const app = escape(appName.trim().slice(0, 80) || "StackHub");
   const sessionName = secure ? "__Host-stackhub_session" : "stackhub_session";
   const attemptName = secure ? "__Host-stackhub_attempt" : "stackhub_attempt";
@@ -67,6 +66,7 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
   const sessions = new Map();
   const sessionTTL = 8 * 60 * 60;
   const attemptTTL = 10 * 60;
+  let starting = 0;
   const setCookie = (name, value, ttl) =>
     `${name}=${value}; Path=/; Max-Age=${ttl}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
   const clearAttempt = () => setCookie(attemptName, "", 0);
@@ -119,18 +119,18 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
             form("/logout", "Sign out", "logout") + '<a class="back" href="/">Cancel</a>');
         }
         if (session) return redirect(loginReturn);
-        if (["code", "state", "iss", "error"].some(name => searchParams.has(name))) {
+        if (["ticket", "state", "error"].some(name => searchParams.has(name))) {
           const one = name => searchParams.getAll(name).length === 1 ? searchParams.get(name) : null;
-          if (!attempt || one("state") !== attempt.state || one("iss") !== provider.issuer) {
+          if (!attempt || one("state") !== attempt.state) {
             return redirect("/login?retry=1");
           }
           attempts.delete(key(attemptToken));
-          const code = one("code");
-          if (searchParams.has("error") || !code || code.length > 4096 || sessions.size >= 4096) {
+          const ticket = one("ticket");
+          if (searchParams.has("error") || !ticket || !opaque.test(ticket) || sessions.size >= 4096) {
             return redirect("/login?retry=1", [clearAttempt()]);
           }
           try {
-            const { identity, proof } = await provider.exchange({ code, callback, nonce: attempt.nonce, verifier: attempt.verifier });
+            const { identity, proof } = await provider.exchange({ ticket, state: attempt.state, verifier: attempt.verifier });
             if (!identity || sessions.size >= 4096) return redirect("/login?retry=1", [clearAttempt()]);
             const token = random();
             sessions.set(key(token), { identity, proof, expires: now() + sessionTTL * 1000 });
@@ -148,10 +148,12 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
           return page(200, "You're signed out", `<a class="inline" href="/login?signin=${signedOut}">Sign in</a>`);
         }
         if (attemptToken) attempts.delete(key(attemptToken));
-        if (attempts.size >= 128 || sessions.size >= 4096) return write(429);
+        if (attempts.size + starting >= 128 || sessions.size >= 4096) return write(429);
         const token = random();
-        const fields = { state: random(), nonce: random(), verifier: random() };
-        const authorization = provider.authorize({ callback, ...fields });
+        const fields = { state: random(), verifier: random() };
+        starting++;
+        let authorization;
+        try { authorization = await provider.authorize(fields); } finally { starting--; }
         attempts.set(key(token), { ...fields, expires: now() + attemptTTL * 1000 });
         return redirect(authorization, [setCookie(attemptName, token, attemptTTL),
           ...(signedOut ? [setCookie(signedOutName, "", 0)] : [])]);

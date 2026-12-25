@@ -1,0 +1,39 @@
+import { createHash } from "node:crypto";
+
+const opaque = /^[A-Za-z0-9_-]{43}$/;
+
+export function stackhubSignIn(value, expectedIssuer, fetcher = fetch) {
+  const origin = new URL(value);
+  const issuer = new URL(expectedIssuer);
+  if (origin.protocol !== "https:" || value !== origin.origin ||
+      issuer.protocol !== "https:" || expectedIssuer !== issuer.origin) throw new Error("Invalid StackHub sign-in origins");
+  const base = origin.origin + "/api/inbox/sign-in";
+
+  async function post(path, body) {
+    const response = await fetcher(base + path, {
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body), redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) throw new Error("StackHub sign-in unavailable");
+    return response.json();
+  }
+
+  return {
+    async authorize({ state, verifier }) {
+      const challenge = createHash("sha256").update(verifier).digest("base64url");
+      const { attempt } = await post("/attempts", { state, challenge });
+      if (typeof attempt !== "string" || !opaque.test(attempt)) throw new Error("Invalid StackHub attempt");
+      return base + "/start?" + new URLSearchParams({ attempt });
+    },
+    async exchange({ ticket, state, verifier }) {
+      const { identity, proof } = await post("/redeem", { ticket, state, verifier });
+      if (identity?.issuer !== expectedIssuer || typeof identity.subject !== "string" ||
+          !/^user_[A-Za-z0-9]{1,128}$/.test(identity.subject) ||
+          typeof identity.email !== "string" || identity.email.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(identity.email) ||
+          typeof identity.name !== "string" || identity.name.length > 150 ||
+          (proof !== undefined && (typeof proof !== "string" || proof.length > 16384))) throw new Error("Invalid StackHub identity");
+      const { subject, email, name } = identity;
+      return { identity: { issuer: expectedIssuer, subject, email, name }, proof };
+    },
+  };
+}
