@@ -117,7 +117,6 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
       }
       if (req.method === "GET") {
         if (path === "/logout") {
-          if (!session) return redirect(logoutReturn);
           return page(200, `Sign out of ${app}?`, '<p>Your connected accounts will stay linked.</p>' +
             form("/logout", "Sign out", "logout") + '<a class="back" href="/">Cancel</a>');
         }
@@ -137,7 +136,8 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
             if (!identity || sessions.size >= 4096) return redirect("/login?retry=1", [clearAttempt()]);
             const token = random();
             sessions.set(key(token), { identity, proof, expires: now() + sessionTTL * 1000 });
-            return redirect(loginReturn, [setCookie(sessionName, token, sessionTTL), clearAttempt()]);
+            return redirect(loginReturn, [setCookie(sessionName, token, sessionTTL), clearAttempt(),
+              ...(signedOut ? [setCookie(signedOutName, "", 0)] : [])]);
           } catch {
             return redirect("/login?retry=1", [clearAttempt()]);
           }
@@ -156,11 +156,12 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
         const fields = { state: random(), verifier: random() };
         starting++;
         let authorization;
-        try { authorization = await provider.authorize(fields); } finally { starting--; }
+        try {
+          authorization = await provider.authorize({ ...fields, requireLogin: Boolean(signedOut) });
+        } finally { starting--; }
         attempts.set(key(token), { ...fields, expires: now() + attemptTTL * 1000 });
         return page(200, "Opening StackHub", "<noscript>JavaScript is required to sign in.</noscript>", {
-          handoff: authorization, cookies: [setCookie(attemptName, token, attemptTTL),
-            ...(signedOut ? [setCookie(signedOutName, "", 0)] : [])],
+          handoff: authorization, cookies: [setCookie(attemptName, token, attemptTTL)],
         });
       }
       if (path !== "/logout" || req.method !== "POST") {

@@ -19,9 +19,9 @@ export function stackhubSignIn(value, expectedIssuer, fetcher = fetch) {
   }
 
   return {
-    async authorize({ state, verifier }) {
+    async authorize({ state, verifier, requireLogin }) {
       const challenge = createHash("sha256").update(verifier).digest("base64url");
-      const { attempt } = await post("/attempts", { state, challenge });
+      const { attempt } = await post("/attempts", { state, challenge, ...(requireLogin && { prompt: "login" }) });
       if (typeof attempt !== "string" || !opaque.test(attempt)) throw new Error("Invalid StackHub attempt");
       return { start: base + "/start", attempt, issuer: issuer.origin };
     },

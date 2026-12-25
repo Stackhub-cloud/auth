@@ -46,8 +46,11 @@ WorkOS session. Inbox still needs a bridge to create and clear its local
 session before moving its existing sign-in flow here.
 
 After an explicit logout, `/login` shows a single sign-in link instead of
-automatically resuming a still-active hosted session. The first signed-out
-visit without that logout marker goes directly to AuthKit.
+automatically resuming a still-active hosted session. Following that link asks
+StackHub to request a fresh AuthKit login. The logout marker survives failed
+or canceled attempts and is cleared only after a new local session is created.
+An ordinary visit without that marker goes directly to AuthKit and can reuse
+an existing hosted session.
 
 ## Checks
 

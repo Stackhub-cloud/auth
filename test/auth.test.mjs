@@ -29,7 +29,7 @@ test("one component owns login, private session checks, and revocable logout", a
         return { start: startURL, attempt: brokerAttempt, issuer };
       },
       async exchange(options) {
-        assert.deepEqual(options, { ...current, ticket });
+        assert.deepEqual(options, { state: current.state, verifier: current.verifier, ticket });
         exchanges++;
         return { identity, proof: "fixture-proof" };
       },
@@ -56,6 +56,7 @@ test("one component owns login, private session checks, and revocable logout", a
   const html = await start.text();
   assert.ok(html.includes(`method="post" action="${startURL}"`));
   assert.ok(html.includes(brokerAttempt));
+  assert.equal(current.requireLogin, false, "ordinary entry can reuse hosted sign-in");
   assert.equal(html.includes(current.verifier), false);
   assert.match(start.headers.getSetCookie()[0], /HttpOnly; SameSite=Lax; Secure/);
   const attempt = pair(start, "__Host-stackhub_attempt=");
@@ -91,6 +92,7 @@ test("one component owns login, private session checks, and revocable logout", a
   assert.equal(loggedOut.headers.get("location"), "/app/clear-session");
   assert.match(loggedOut.headers.getSetCookie()[0], /Max-Age=0/);
   assert.equal((await session(signedIn)).status, 401, "replaying the old cookie fails");
+  assert.equal((await request("/logout")).status, 200, "logout can still be confirmed if the gateway session expired");
   const signedOut = pair(loggedOut, "__Host-stackhub_signed_out=");
   const waiting = await request("/login", { headers: { cookie: signedOut } });
   assert.equal(waiting.status, 200, "an existing hosted session must not undo logout");
@@ -98,24 +100,32 @@ test("one component owns login, private session checks, and revocable logout", a
   assert.equal((await request("/login?signin=other", { headers: { cookie: signedOut } })).status, 200);
   const explicit = await request(link, { headers: { cookie: signedOut } });
   assert.equal(explicit.status, 200);
-  assert.match(explicit.headers.getSetCookie()[1], /stackhub_signed_out=;.*Max-Age=0/);
+  assert.equal(current.requireLogin, true, "sign-in after explicit logout requests reauthentication");
+  assert.equal(explicit.headers.getSetCookie().some(value => value.startsWith("__Host-stackhub_signed_out=")), false);
+  const resumed = pair(explicit, "__Host-stackhub_attempt=");
+  const newSession = await complete(current.state, ticket, signedOut + "; " + resumed);
+  assert.equal(newSession.headers.get("location"), "/");
+  assert.match(newSession.headers.getSetCookie()[2], /stackhub_signed_out=;.*Max-Age=0/);
   const expiring = pair(await request("/login"), "__Host-stackhub_attempt=");
   time += 600001;
   assert.equal((await complete(current.state, ticket, expiring)).headers.get("location"), "/login?retry=1");
-  assert.equal(exchanges, 1);
+  assert.equal(exchanges, 2);
 });
 
 test("the browser receives only a StackHub start URL and redemption returns a vetted identity", async () => {
   const state = "S".repeat(43);
   const verifier = "V".repeat(43);
   let details = identity;
+  let expectedPrompt;
   const provider = stackhubSignIn(broker, issuer, async (target, options) => {
     const url = new URL(target);
     assert.equal(url.origin, broker);
     assert.equal(options.redirect, "error");
     if (url.pathname === "/api/auth/workos/local/attempts") {
       assert.deepEqual(JSON.parse(options.body), { state,
-        challenge: createHash("sha256").update(verifier).digest("base64url") });
+        challenge: createHash("sha256").update(verifier).digest("base64url"),
+        ...(expectedPrompt && { prompt: expectedPrompt }),
+      });
       return Response.json({ attempt: brokerAttempt });
     }
     assert.equal(url.pathname, "/api/auth/workos/local/redeem");
@@ -123,6 +133,8 @@ test("the browser receives only a StackHub start URL and redemption returns a ve
     return Response.json({ identity: details, proof: "fixture-proof" });
   });
   assert.deepEqual(await provider.authorize({ state, verifier }), { start: startURL, attempt: brokerAttempt, issuer });
+  expectedPrompt = "login";
+  assert.deepEqual(await provider.authorize({ state, verifier, requireLogin: true }), { start: startURL, attempt: brokerAttempt, issuer });
   assert.deepEqual(await provider.exchange({ ticket, state, verifier }), { identity, proof: "fixture-proof" });
   details = { ...identity, issuer: "https://other.example.test" };
   await assert.rejects(provider.exchange({ ticket, state, verifier }), /Invalid StackHub identity/);
