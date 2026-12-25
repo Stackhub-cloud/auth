@@ -1,9 +1,10 @@
 import { createAuthServer } from "./server.mjs";
-import { workosDevice } from "./workos.mjs";
+import { workosBrowser } from "./workos.mjs";
 
 const env = process.env;
 createAuthServer({
-  provider: workosDevice(env.STACK_AUTH_WORKOS_ISSUER, env.STACK_AUTH_WORKOS_CLIENT_ID),
+  provider: workosBrowser(env.STACK_AUTH_WORKOS_ISSUER, env.STACK_AUTH_WORKOS_CLIENT_ID),
+  appName: env.STACK_AUTH_APP_NAME,
   publicOrigin: env.STACK_AUTH_PUBLIC_ORIGIN,
   sessionKey: env.STACK_AUTH_ROUTER_KEY,
   afterLogin: env.STACK_AUTH_AFTER_LOGIN,

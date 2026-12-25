@@ -1,12 +1,13 @@
 # StackHub Auth
 
-One mountable authentication component for Microstacks. It uses the public
-WorkOS Connect device flow, so the application needs no WorkOS client secret
-and no redirect URL registered for its local domain.
+One mountable authentication component for Microstacks. It uses public
+WorkOS Connect with authorization code and PKCE. Users sign in on hosted
+AuthKit with the methods enabled by the publisher. The app does not ask for
+a device code and needs no WorkOS client secret.
 
 | Route | Caller | Behavior |
 | --- | --- | --- |
-| `GET /login`, `POST /login` | Browser | Start or complete StackHub sign-in |
+| `GET /login`, `POST /login` | Browser | Show sign-in, redirect to AuthKit, and receive its verified callback |
 | `GET /logout`, `POST /logout` | Browser | Show confirmation, then revoke the session and clear cookies |
 | `GET /session` | Router or app over a private route | Verify a session and return the verified issuer, subject, and email |
 | `GET /health` | Private runtime check | Check that the service is running |
@@ -22,9 +23,14 @@ that manifest when mounting a repository.
 
 - `STACK_AUTH_PUBLIC_ORIGIN`: the exact HTTPS origin, such as `https://inbox.microstacks.local`. HTTP is accepted only for literal loopback development.
 - `STACK_AUTH_WORKOS_ISSUER`: the WorkOS AuthKit HTTPS origin.
-- `STACK_AUTH_WORKOS_CLIENT_ID`: the public WorkOS Connect client ID with device authorization enabled.
+- `STACK_AUTH_WORKOS_CLIENT_ID`: the public WorkOS Connect OAuth client ID.
+- `STACK_AUTH_APP_NAME`: app name shown on the sign-in and sign-out pages.
 - `STACK_AUTH_ROUTER_KEY`: a random 32-byte key, encoded as base64url, provided through the stack's secret provider. Only the router and auth component need it.
 - `STACK_AUTH_AFTER_LOGIN`, `STACK_AUTH_AFTER_LOGOUT`: fixed local return paths, defaulting to `/`. Set these to app session bridge paths when an app needs to create its own session or clear local cached data.
+
+In the WorkOS Dashboard, register the exact public origin plus `/login`
+on the Connect client, e.g. `https://inbox.microstacks.local/login`. The
+publisher sets this once per supported browser origin, not per install.
 
 Keep `/session` private. Pass the browser cookie and the router key as
 `Authorization: Bearer …` to that endpoint. Only trust identity headers from

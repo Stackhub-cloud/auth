@@ -8,6 +8,16 @@ const key = value => digest(value).toString("hex");
 const escape = value => String(value).replace(/[&<>"']/g, x =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[x]);
 
+const styles = `
+*{box-sizing:border-box}html{color-scheme:light}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#f4f6f5;color:#182320;font:16px/1.5 system-ui,sans-serif}
+main{width:min(100%,420px);padding:32px;border:1px solid #d7e0dc;background:#fff;border-radius:8px;box-shadow:0 12px 32px #1028200b}
+h1{margin:10px 0 8px;font-size:26px;line-height:1.22;overflow-wrap:anywhere}p{margin:0 0 24px;color:#4d635b}.brand{color:#15534b;font-weight:700;font-size:14px;margin:0}
+button,.back{min-height:44px;width:100%;display:grid;place-items:center;padding:10px 14px;border-radius:6px;font:inherit;font-weight:650;text-decoration:none;overflow-wrap:anywhere;text-align:center}
+button{border:1px solid transparent;background:#15534b;color:#fff;cursor:pointer}button:hover{background:#103f39}button:focus-visible,.back:focus-visible{outline:3px solid #327e71;outline-offset:3px}
+.back{margin-top:10px;border:1px solid #d7e0dc;color:#24453d}.back:hover{background:#f4f6f5}.notice{padding:10px 12px;margin:0 0 18px;background:#fbf2e5;border-radius:6px;color:#674311}
+@media(max-width:480px){body{padding:16px}main{padding:24px}}
+`;
+
 function localPath(value, origin) {
   if (!/^\/(?!\/)[^\\\x00-\x20]*$/.test(value)) throw new Error("Use a fixed app-relative redirect URL");
   const url = new URL(value, origin);
@@ -36,7 +46,7 @@ async function readAction(req) {
   return values.length === 1 ? values[0] : null;
 }
 
-export function createAuthServer({ provider, publicOrigin, sessionKey, afterLogin = "/", afterLogout = "/", now = Date.now }) {
+export function createAuthServer({ provider, publicOrigin, sessionKey, appName = "StackHub", afterLogin = "/", afterLogout = "/", now = Date.now }) {
   const origin = new URL(publicOrigin);
   const secure = origin.protocol === "https:";
   if (publicOrigin !== origin.origin || (!secure &&
@@ -47,18 +57,19 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, afterLogi
   const expected = digest(`Bearer ${sessionKey}`);
   const loginReturn = localPath(afterLogin, publicOrigin);
   const logoutReturn = localPath(afterLogout, publicOrigin);
+  const callback = new URL("/login", origin).href;
+  const app = escape(appName.trim().slice(0, 80) || "StackHub");
   const sessionName = secure ? "__Host-stackhub_session" : "stackhub_session";
   const attemptName = secure ? "__Host-stackhub_attempt" : "stackhub_attempt";
   const attempts = new Map();
   const sessions = new Map();
   const sessionTTL = 8 * 60 * 60;
-  let starting = 0;
+  const attemptTTL = 10 * 60;
   const setCookie = (name, value, ttl) =>
     `${name}=${value}; Path=/; Max-Age=${ttl}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
-
-  function form(path, label, action) {
-    return `<form method="post" action="${path}"><button name="action" value="${action}">${label}</button></form>`;
-  }
+  const clearAttempt = () => setCookie(attemptName, "", 0);
+  const form = (path, label, action) =>
+    `<form method="post" action="${path}"><button name="action" value="${action}">${label}</button></form>`;
 
   return createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -68,15 +79,17 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, afterLogi
     const json = (status, body, headers = {}) => write(status, JSON.stringify(body), {
       "Content-Type": "application/json", ...headers,
     });
-    const page = (status, title, body, nonce = random(), headers = {}) => write(status,
-      `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><main><h1>${title}</h1>${body}</main></html>`, {
-      "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'`,
-      ...headers,
-    });
+    const redirect = (Location, cookies) => write(303, "", { Location, ...(cookies && { "Set-Cookie": cookies }) });
+    const page = (status, title, body) => {
+      const nonce = random();
+      return write(status, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style nonce="${nonce}">${styles}</style><main><div class="brand">StackHub</div><h1>${title}</h1>${body}</main></html>`, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'`,
+        "Referrer-Policy": "same-origin",
+      });
+    };
     try {
-      // No query parameter controls a redirect or selects a user session.
-      const [path, query] = (req.url || "").split("?");
+      const { pathname: path, search, searchParams } = new URL(req.url || "/", origin);
       if (!["/login", "/logout", "/session", "/health"].includes(path)) return write(404);
       const time = now();
       for (const records of [attempts, sessions]) {
@@ -93,13 +106,39 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, afterLogi
         if (!session) return json(401, { error: "not_signed_in" });
         const identityHeaders = { "X-StackHub-Subject": encodeURIComponent(session.identity.subject),
           "X-StackHub-Issuer": session.identity.issuer };
-        const proof = query === "proof=1" ? session.proof : undefined;
+        const proof = search === "?proof=1" ? session.proof : undefined;
         return json(200, { ...session.identity, ...(proof && { proof }) }, identityHeaders);
       }
       if (req.method === "GET") {
-        if (path === "/logout") return page(200, "Sign out of StackHub", form("/logout", "Sign out", "logout"));
-        if (session) return write(303, "", { Location: loginReturn });
-        return page(200, "Sign in with StackHub", form("/login", "Continue", "start"));
+        if (path === "/logout") {
+          if (!session) return redirect(logoutReturn);
+          return page(200, `Sign out of ${app}?`, '<p>Your connected accounts will stay linked.</p>' +
+            form("/logout", "Sign out", "logout") + '<a class="back" href="/">Cancel</a>');
+        }
+        if (session) return redirect(loginReturn);
+        if (["code", "state", "iss", "error"].some(name => searchParams.has(name))) {
+          const one = name => searchParams.getAll(name).length === 1 ? searchParams.get(name) : null;
+          if (!attempt || one("state") !== attempt.state || one("iss") !== provider.issuer) {
+            return redirect("/login?retry=1");
+          }
+          attempts.delete(key(attemptToken));
+          const code = one("code");
+          if (searchParams.has("error") || !code || code.length > 4096 || sessions.size >= 4096) {
+            return redirect("/login?retry=1", [clearAttempt()]);
+          }
+          try {
+            const { identity, proof } = await provider.exchange({ code, callback, nonce: attempt.nonce, verifier: attempt.verifier });
+            if (!identity || sessions.size >= 4096) return redirect("/login?retry=1", [clearAttempt()]);
+            const token = random();
+            sessions.set(key(token), { identity, proof, expires: now() + sessionTTL * 1000 });
+            return redirect(loginReturn, [setCookie(sessionName, token, sessionTTL), clearAttempt()]);
+          } catch {
+            return redirect("/login?retry=1", [clearAttempt()]);
+          }
+        }
+        const notice = search === "?retry=1" ? '<p class="notice" role="status">Sign-in did not complete. Please try again.</p>' : "";
+        return page(200, `Sign in to ${app}`, notice + '<p>Use your StackHub account to continue.</p>' +
+          form("/login", "Continue with StackHub", "start"));
       }
       if (req.method !== "POST") return write(405, "", { Allow: "GET, POST" });
       if (req.headers.origin !== publicOrigin) return write(403);
@@ -107,68 +146,19 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, afterLogi
       if (path === "/logout" && action === "logout") {
         if (sessionToken) sessions.delete(key(sessionToken));
         if (attemptToken) attempts.delete(key(attemptToken));
-        return write(303, "", { Location: logoutReturn, "Set-Cookie": [
-          setCookie(sessionName, "", 0), setCookie(attemptName, "", 0),
-        ] });
+        return redirect(logoutReturn, [setCookie(sessionName, "", 0), clearAttempt()]);
       }
-      if (path !== "/login") return write(400);
-      if (action === "start") {
-        if (session) return write(303, "", { Location: loginReturn });
-        if (attemptToken) attempts.delete(key(attemptToken));
-        if (attempts.size + starting >= 128 || sessions.size >= 4096) return write(429);
-        starting++;
-        let issued;
-        try { issued = await provider.start(); } finally { starting--; }
-        const token = random();
-        attempts.set(key(token), {
-          device: issued.device, expires: now() + issued.ttl * 1000, interval: issued.interval,
-          next: now() + issued.interval * 1000, busy: false,
-        });
-        const nonce = random();
-        return page(200, "Sign in with StackHub",
-          `<p>Enter this code in StackHub: <strong>${escape(issued.code)}</strong></p>
-<p><a href="${escape(issued.url)}" target="_blank" rel="noreferrer">Open StackHub</a></p>
-<p id="status" role="status">Waiting for approval.</p>
-<noscript>${form("/login", "Check approval", "check")}</noscript>
-<script nonce="${nonce}">async function poll(){try{const r=await fetch('/login',{method:'POST',body:new URLSearchParams({action:'poll'})});
-const x=await r.json();if(x.status==='approved'){location.assign(x.next);return}
-if(x.status==='pending'){setTimeout(poll,x.retryAfter*1000);return}
-}catch{}document.getElementById('status').textContent='Sign-in was not completed. Return to sign-in to try again.'}
-setTimeout(poll,${issued.interval * 1000})</script><p><a href="/login">Start again</a></p>`,
-          nonce, { "Set-Cookie": setCookie(attemptName, token, issued.ttl) });
-      }
-      if (!["poll", "check"].includes(action)) return write(400);
-      const pending = () => action === "check"
-        ? page(200, "Waiting for StackHub approval", form("/login", "Check approval", "check"))
-        : json(200, { status: "pending", retryAfter: attempt.interval });
-      const failed = () => action === "check"
-        ? page(401, "Sign-in incomplete", '<p><a href="/login">Try again</a></p>')
-        : json(200, { status: "denied" });
-      if (!attempt || attempt.expires <= now()) return failed();
-      if (attempt.busy || attempt.next > now()) return pending();
-      attempt.busy = true;
-      let result;
-      try { result = await provider.poll(attempt.device); }
-      catch { result = { status: "denied" }; }
-      finally { attempt.busy = false; }
-      const attemptId = key(attemptToken);
-      if (attempts.get(attemptId) !== attempt || attempt.expires <= now()) return failed();
-      if (result.status === "pending" || result.status === "slow-down") {
-        if (result.status === "slow-down") attempt.interval = Math.min(60, attempt.interval + 5);
-        attempt.next = now() + attempt.interval * 1000;
-        return pending();
-      }
-      attempts.delete(attemptId);
-      if (result.status !== "approved" || sessions.size >= 4096) return failed();
-      if (sessionToken) sessions.delete(key(sessionToken));
+      if (path !== "/login" || action !== "start") return write(400);
+      if (session) return redirect(loginReturn);
+      if (attemptToken) attempts.delete(key(attemptToken));
+      if (attempts.size >= 128 || sessions.size >= 4096) return write(429);
       const token = random();
-      sessions.set(key(token), { identity: result.identity, proof: result.proof, expires: now() + sessionTTL * 1000 });
-      const headers = { "Set-Cookie": [setCookie(sessionName, token, sessionTTL), setCookie(attemptName, "", 0)] };
-      return action === "check"
-        ? write(303, "", { ...headers, Location: loginReturn })
-        : json(200, { status: "approved", next: loginReturn }, headers);
+      const fields = { state: random(), nonce: random(), verifier: random() };
+      const authorization = provider.authorize({ callback, ...fields });
+      attempts.set(key(token), { ...fields, expires: now() + attemptTTL * 1000 });
+      return redirect(authorization, [setCookie(attemptName, token, attemptTTL)]);
     } catch {
-      return page(502, "StackHub sign-in unavailable", '<p><a href="/login">Try again</a></p>');
+      return page(502, "StackHub sign-in unavailable", '<a class="back" href="/login">Try again</a>');
     }
   });
 }
