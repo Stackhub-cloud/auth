@@ -82,12 +82,15 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
       "Content-Type": "application/json", ...headers,
     });
     const redirect = (Location, cookies) => write(303, "", { Location, ...(cookies && { "Set-Cookie": cookies }) });
-    const page = (status, title, body) => {
+    const page = (status, title, body, { handoff, cookies } = {}) => {
       const nonce = random();
-      return write(status, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style nonce="${nonce}">${styles}</style><main><div class="brand">StackHub</div><h1>${title}</h1>${body}</main></html>`, {
+      const post = handoff ? `<form hidden method="post" action="${escape(handoff.start)}"><input type="hidden" name="attempt" value="${escape(handoff.attempt)}"></form><script nonce="${nonce}">document.forms[0].submit()</script>` : "";
+      const policy = handoff ? `script-src 'nonce-${nonce}'; form-action ${new URL(handoff.start).origin} ${handoff.issuer}` : "form-action 'self'";
+      return write(status, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style nonce="${nonce}">${styles}</style><main><div class="brand">StackHub</div><h1>${title}</h1>${body}</main>${post}</html>`, {
         "Content-Type": "text/html; charset=utf-8",
-        "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'`,
-        "Referrer-Policy": "same-origin",
+        "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; ${policy}`,
+        "Referrer-Policy": handoff ? "origin" : "same-origin",
+        ...(cookies && { "Set-Cookie": cookies }),
       });
     };
     try {
@@ -155,8 +158,10 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
         let authorization;
         try { authorization = await provider.authorize(fields); } finally { starting--; }
         attempts.set(key(token), { ...fields, expires: now() + attemptTTL * 1000 });
-        return redirect(authorization, [setCookie(attemptName, token, attemptTTL),
-          ...(signedOut ? [setCookie(signedOutName, "", 0)] : [])]);
+        return page(200, "Opening StackHub", "<noscript>JavaScript is required to sign in.</noscript>", {
+          handoff: authorization, cookies: [setCookie(attemptName, token, attemptTTL),
+            ...(signedOut ? [setCookie(signedOutName, "", 0)] : [])],
+        });
       }
       if (path !== "/logout" || req.method !== "POST") {
         return write(405, "", { Allow: path === "/logout" ? "GET, POST" : "GET" });

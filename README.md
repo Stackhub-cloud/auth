@@ -29,9 +29,10 @@ that manifest when mounting a repository.
 - `STACK_AUTH_AFTER_LOGIN`, `STACK_AUTH_AFTER_LOGOUT`: fixed local return paths, defaulting to `/`. Set these to app session bridge paths when an app needs to create its own session or clear local cached data.
 
 In the WorkOS Dashboard, register the public StackHub callback
-`/api/inbox/sign-in/callback` on the Inbox Connect client. Do not register the
-local app origin with WorkOS. The StackHub service is configured to return
-the browser to the canonical local Inbox URL, never a URL supplied in the request.
+`/api/auth/workos/callback` on the public Connect client used for local stacks.
+There are no local URLs to register. The browser posts the sign-in attempt
+from the stack's HTTPS `.local` origin. StackHub uses that origin, not a
+destination supplied to the callback, to return the browser to `/login`.
 
 Keep `/session` private. Pass the browser cookie and the router key as
 `Authorization: Bearer …` to that endpoint. Only trust identity headers from

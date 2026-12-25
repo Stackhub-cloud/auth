@@ -7,7 +7,7 @@ export function stackhubSignIn(value, expectedIssuer, fetcher = fetch) {
   const issuer = new URL(expectedIssuer);
   if (origin.protocol !== "https:" || value !== origin.origin ||
       issuer.protocol !== "https:" || expectedIssuer !== issuer.origin) throw new Error("Invalid StackHub sign-in origins");
-  const base = origin.origin + "/api/inbox/sign-in";
+  const base = origin.origin + "/api/auth/workos/local";
 
   async function post(path, body) {
     const response = await fetcher(base + path, {
@@ -23,7 +23,7 @@ export function stackhubSignIn(value, expectedIssuer, fetcher = fetch) {
       const challenge = createHash("sha256").update(verifier).digest("base64url");
       const { attempt } = await post("/attempts", { state, challenge });
       if (typeof attempt !== "string" || !opaque.test(attempt)) throw new Error("Invalid StackHub attempt");
-      return base + "/start?" + new URLSearchParams({ attempt });
+      return { start: base + "/start", attempt, issuer: issuer.origin };
     },
     async exchange({ ticket, state, verifier }) {
       const { identity, proof } = await post("/redeem", { ticket, state, verifier });
