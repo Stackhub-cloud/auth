@@ -14,7 +14,8 @@ main{width:min(100%,420px);padding:32px;border:1px solid #d7e0dc;background:#fff
 h1{margin:10px 0 8px;font-size:26px;line-height:1.22;overflow-wrap:anywhere}p{margin:0 0 24px;color:#4d635b}.brand{color:#15534b;font-weight:700;font-size:14px;margin:0}
 button,.back{min-height:44px;width:100%;display:grid;place-items:center;padding:10px 14px;border-radius:6px;font:inherit;font-weight:650;text-decoration:none;overflow-wrap:anywhere;text-align:center}
 button{border:1px solid transparent;background:#15534b;color:#fff;cursor:pointer}button:hover{background:#103f39}button:focus-visible,.back:focus-visible{outline:3px solid #327e71;outline-offset:3px}
-.back{margin-top:10px;border:1px solid #d7e0dc;color:#24453d}.back:hover{background:#f4f6f5}.notice{padding:10px 12px;margin:0 0 18px;background:#fbf2e5;border-radius:6px;color:#674311}
+.back{margin-top:10px;border:1px solid #d7e0dc;color:#24453d}.back:hover{background:#f4f6f5}
+.inline{color:#15534b;text-underline-offset:3px;font-weight:650}.inline:focus-visible{outline:3px solid #327e71;outline-offset:3px}
 @media(max-width:480px){body{padding:16px}main{padding:24px}}
 `;
 
@@ -61,6 +62,7 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
   const app = escape(appName.trim().slice(0, 80) || "StackHub");
   const sessionName = secure ? "__Host-stackhub_session" : "stackhub_session";
   const attemptName = secure ? "__Host-stackhub_attempt" : "stackhub_attempt";
+  const signedOutName = secure ? "__Host-stackhub_signed_out" : "stackhub_signed_out";
   const attempts = new Map();
   const sessions = new Map();
   const sessionTTL = 8 * 60 * 60;
@@ -97,6 +99,7 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
       }
       const sessionToken = cookie(req, sessionName);
       const attemptToken = cookie(req, attemptName);
+      const signedOut = cookie(req, signedOutName);
       const session = sessionToken && sessions.get(key(sessionToken));
       const attempt = attemptToken && attempts.get(key(attemptToken));
       if (path === "/health") return write(req.method === "GET" ? 204 : 405);
@@ -136,29 +139,35 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
             return redirect("/login?retry=1", [clearAttempt()]);
           }
         }
-        const notice = search === "?retry=1" ? '<p class="notice" role="status">Sign-in did not complete. Please try again.</p>' : "";
-        return page(200, `Sign in to ${app}`, notice + '<p>Use your StackHub account to continue.</p>' +
-          form("/login", "Continue with StackHub", "start"));
+        if (searchParams.get("retry") === "1") {
+          return page(401, "Sign-in did not complete", `<p>Open ${app} again to try a new sign-in.</p>`);
+        }
+        // AuthKit may still have a shared session. Never restore the local session
+        // after an explicit logout unless the user follows this browser-bound link.
+        if (signedOut && (searchParams.getAll("signin").length !== 1 || searchParams.get("signin") !== signedOut)) {
+          return page(200, "You're signed out", `<a class="inline" href="/login?signin=${signedOut}">Sign in</a>`);
+        }
+        if (attemptToken) attempts.delete(key(attemptToken));
+        if (attempts.size >= 128 || sessions.size >= 4096) return write(429);
+        const token = random();
+        const fields = { state: random(), nonce: random(), verifier: random() };
+        const authorization = provider.authorize({ callback, ...fields });
+        attempts.set(key(token), { ...fields, expires: now() + attemptTTL * 1000 });
+        return redirect(authorization, [setCookie(attemptName, token, attemptTTL),
+          ...(signedOut ? [setCookie(signedOutName, "", 0)] : [])]);
       }
-      if (req.method !== "POST") return write(405, "", { Allow: "GET, POST" });
+      if (path !== "/logout" || req.method !== "POST") {
+        return write(405, "", { Allow: path === "/logout" ? "GET, POST" : "GET" });
+      }
       if (req.headers.origin !== publicOrigin) return write(403);
       const action = await readAction(req);
-      if (path === "/logout" && action === "logout") {
-        if (sessionToken) sessions.delete(key(sessionToken));
-        if (attemptToken) attempts.delete(key(attemptToken));
-        return redirect(logoutReturn, [setCookie(sessionName, "", 0), clearAttempt()]);
-      }
-      if (path !== "/login" || action !== "start") return write(400);
-      if (session) return redirect(loginReturn);
+      if (action !== "logout") return write(400);
+      if (sessionToken) sessions.delete(key(sessionToken));
       if (attemptToken) attempts.delete(key(attemptToken));
-      if (attempts.size >= 128 || sessions.size >= 4096) return write(429);
-      const token = random();
-      const fields = { state: random(), nonce: random(), verifier: random() };
-      const authorization = provider.authorize({ callback, ...fields });
-      attempts.set(key(token), { ...fields, expires: now() + attemptTTL * 1000 });
-      return redirect(authorization, [setCookie(attemptName, token, attemptTTL)]);
+      return redirect(logoutReturn, [setCookie(sessionName, "", 0), clearAttempt(),
+        setCookie(signedOutName, random(), 30 * 24 * 60 * 60)]);
     } catch {
-      return page(502, "StackHub sign-in unavailable", '<a class="back" href="/login">Try again</a>');
+      return page(502, "StackHub sign-in unavailable", "<p>No new session was started.</p>");
     }
   });
 }

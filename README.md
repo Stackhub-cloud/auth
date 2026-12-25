@@ -7,14 +7,14 @@ a device code and needs no WorkOS client secret.
 
 | Route | Caller | Behavior |
 | --- | --- | --- |
-| `GET /login`, `POST /login` | Browser | Show sign-in, redirect to AuthKit, and receive its verified callback |
+| `GET /login` | Browser | Redirect straight to AuthKit or receive its verified callback |
 | `GET /logout`, `POST /logout` | Browser | Show confirmation, then revoke the session and clear cookies |
 | `GET /session` | Router or app over a private route | Verify a session and return the verified issuer, subject, and email |
 | `GET /health` | Private runtime check | Check that the service is running |
 
 Point both public routes at **one running component**, preserving the incoming
 path. Do not create separate login and logout tasks: this version keeps
-sessions and pending device requests in memory, so a restart signs users out.
+sessions and pending OAuth attempts in memory, so a restart signs users out.
 Mount the component into a parent stack rather than deploying the repository
 as a separate public site. Its root manifest is runnable because Stack links
 that manifest when mounting a repository.
@@ -24,7 +24,7 @@ that manifest when mounting a repository.
 - `STACK_AUTH_PUBLIC_ORIGIN`: the exact HTTPS origin, such as `https://inbox.microstacks.local`. HTTP is accepted only for literal loopback development.
 - `STACK_AUTH_WORKOS_ISSUER`: the WorkOS AuthKit HTTPS origin.
 - `STACK_AUTH_WORKOS_CLIENT_ID`: the public WorkOS Connect OAuth client ID.
-- `STACK_AUTH_APP_NAME`: app name shown on the sign-in and sign-out pages.
+- `STACK_AUTH_APP_NAME`: app name shown on the sign-out page.
 - `STACK_AUTH_ROUTER_KEY`: a random 32-byte key, encoded as base64url, provided through the stack's secret provider. Only the router and auth component need it.
 - `STACK_AUTH_AFTER_LOGIN`, `STACK_AUTH_AFTER_LOGOUT`: fixed local return paths, defaulting to `/`. Set these to app session bridge paths when an app needs to create its own session or clear local cached data.
 
@@ -42,6 +42,10 @@ Gmail, Outlook, and other provider authorization are separate. This component
 does not give an app mailbox access or sign the user out of their global
 WorkOS session. Inbox still needs a bridge to create and clear its local
 session before moving its existing sign-in flow here.
+
+After an explicit logout, `/login` shows a single sign-in link instead of
+automatically resuming a still-active hosted session. The first signed-out
+visit without that logout marker goes directly to AuthKit.
 
 ## Checks
 

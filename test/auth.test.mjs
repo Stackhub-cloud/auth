@@ -44,11 +44,12 @@ test("one component owns login, private session checks, and revocable logout", a
   const session = (cookie, bearer = routerKey) =>
     request("/session", { headers: { cookie, Authorization: "Bearer " + bearer } });
 
-  const login = await request("/login");
-  assert.equal(login.status, 200);
-  assert.match(await login.text(), /Sign in to Inbox/);
-  assert.equal((await post("/login", "start", null, "https://other.example")).status, 403);
-  const start = await post("/login", "start");
+  const failed = await request("/login?retry=1");
+  assert.equal(failed.status, 401);
+  assert.match(await failed.text(), /Sign-in did not complete/);
+  assert.equal(current, undefined, "a failed callback never silently starts another flow");
+  assert.equal((await post("/login", "start")).status, 405);
+  const start = await request("/login");
   assert.equal(start.status, 303);
   assert.equal(new URL(start.headers.get("location")).origin, issuer);
   assert.match(start.headers.getSetCookie()[0], /HttpOnly; SameSite=Lax; Secure/);
@@ -87,7 +88,15 @@ test("one component owns login, private session checks, and revocable logout", a
   assert.equal(loggedOut.headers.get("location"), "/app/clear-session");
   assert.match(loggedOut.headers.getSetCookie()[0], /Max-Age=0/);
   assert.equal((await session(signedIn)).status, 401, "replaying the old cookie fails");
-  const expiring = pair(await post("/login", "start"), "__Host-stackhub_attempt=");
+  const signedOut = pair(loggedOut, "__Host-stackhub_signed_out=");
+  const waiting = await request("/login", { headers: { cookie: signedOut } });
+  assert.equal(waiting.status, 200, "an existing hosted session must not undo logout");
+  const link = (await waiting.text()).match(/href="(\/login\?signin=[A-Za-z0-9_-]{43})"/)[1];
+  assert.equal((await request("/login?signin=other", { headers: { cookie: signedOut } })).status, 200);
+  const explicit = await request(link, { headers: { cookie: signedOut } });
+  assert.equal(explicit.status, 303);
+  assert.match(explicit.headers.getSetCookie()[1], /stackhub_signed_out=;.*Max-Age=0/);
+  const expiring = pair(await request("/login"), "__Host-stackhub_attempt=");
   time += 600001;
   assert.equal((await complete(current.state, issuer, expiring)).headers.get("location"), "/login?retry=1");
   assert.equal(exchanges, 1);
