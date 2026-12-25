@@ -104,7 +104,7 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
         if (!session) return json(401, { error: "not_signed_in" });
         const identityHeaders = { "X-StackHub-Subject": encodeURIComponent(session.identity.subject),
           "X-StackHub-Issuer": session.identity.issuer };
-        const proof = search === "?proof=1" ? session.proof : undefined;
+        const proof = search === "?proof=microsoft" ? session.microsoftProof : search === "?proof=1" ? session.proof : undefined;
         return json(200, { ...session.identity, ...(proof && { proof }) }, identityHeaders);
       }
       if (req.method === "GET" && path === "/login") {
@@ -120,10 +120,10 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
             return redirect("/login?retry=1", [clearAttempt()]);
           }
           try {
-            const { identity, proof } = await provider.exchange({ ticket, state: attempt.state, verifier: attempt.verifier });
+            const { identity, proof, microsoftProof } = await provider.exchange({ ticket, state: attempt.state, verifier: attempt.verifier });
             if (!identity || sessions.size >= 4096) return redirect("/login?retry=1", [clearAttempt()]);
             const token = random();
-            sessions.set(key(token), { identity, proof, expires: now() + sessionTTL * 1000 });
+            sessions.set(key(token), { identity, proof, microsoftProof, expires: now() + sessionTTL * 1000 });
             return redirect(loginReturn, [setCookie(sessionName, token, sessionTTL), clearAttempt(),
               ...(signedOut ? [setCookie(signedOutName, "", 0)] : [])]);
           } catch {

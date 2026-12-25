@@ -31,7 +31,7 @@ test("one component owns login, private session checks, and revocable logout", a
       async exchange(options) {
         assert.deepEqual(options, { state: current.state, verifier: current.verifier, ticket });
         exchanges++;
-        return { identity, proof: "fixture-proof" };
+        return { identity, proof: "fixture-proof", microsoftProof: "stack_microsoft_" + "a".repeat(43) };
       },
     },
   }).listen(0, "127.0.0.1");
@@ -87,6 +87,11 @@ test("one component owns login, private session checks, and revocable logout", a
   });
   assert.deepEqual(await proofResponse.json(), { ...identity, proof: "fixture-proof" });
   assert.equal((await request("/session?proof=1", { headers: { cookie: signedIn } })).status, 404);
+  const microsoft = await request("/session?proof=microsoft", {
+    headers: { cookie: signedIn, authorization: `Bearer ${routerKey}` },
+  });
+  assert.deepEqual(await microsoft.json(), { ...identity, proof: "stack_microsoft_" + "a".repeat(43) });
+  assert.equal((await request("/session?proof=microsoft", { headers: { cookie: signedIn } })).status, 404);
 
   const signOut = await request("/logout", { headers: { cookie: signedIn } });
   assert.equal(signOut.status, 405);
