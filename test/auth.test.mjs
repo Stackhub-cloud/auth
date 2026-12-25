@@ -22,7 +22,7 @@ test("one component owns login, private session checks, and revocable logout", a
   // uses HTTP and forwards headers just as the TLS-terminating gateway would.
   const publicOrigin = "https://inbox.microstacks.local";
   const server = createAuthServer({
-    publicOrigin, appName: "Inbox", sessionKey: routerKey, afterLogout: "/app/clear-session", now: () => time,
+    publicOrigin, appName: "Inbox", sessionKey: routerKey, now: () => time,
     provider: {
       async authorize(options) {
         current = options;
@@ -56,6 +56,8 @@ test("one component owns login, private session checks, and revocable logout", a
   const html = await start.text();
   assert.ok(html.includes(`method="post" action="${startURL}"`));
   assert.ok(html.includes(brokerAttempt));
+  assert.match(html, /document\.forms\[0\]\.submit\(\)/);
+  assert.doesNotMatch(html, /<button|<h1|Opening StackHub/);
   assert.equal(current.requireLogin, false, "ordinary entry can reuse hosted sign-in");
   assert.equal(html.includes(current.verifier), false);
   assert.match(start.headers.getSetCookie()[0], /HttpOnly; SameSite=Lax; Secure/);
@@ -84,23 +86,19 @@ test("one component owns login, private session checks, and revocable logout", a
   assert.equal((await request("/session?proof=1", { headers: { cookie: signedIn } })).status, 404);
 
   const signOut = await request("/logout", { headers: { cookie: signedIn } });
-  assert.equal(signOut.status, 200);
-  assert.match(await signOut.text(), /Sign out of Inbox/);
+  assert.equal(signOut.status, 405);
+  assert.equal(signOut.headers.get("allow"), "POST");
   assert.equal((await session(signedIn)).status, 200, "a GET never signs the user out");
   assert.equal((await post("/logout", "logout", signedIn, "https://other.example")).status, 403);
   const loggedOut = await post("/logout", "logout", signedIn);
-  assert.equal(loggedOut.headers.get("location"), "/app/clear-session");
+  assert.equal(loggedOut.headers.get("location"), "/");
   assert.match(loggedOut.headers.getSetCookie()[0], /Max-Age=0/);
   assert.equal((await session(signedIn)).status, 401, "replaying the old cookie fails");
-  assert.equal((await request("/logout")).status, 200, "logout can still be confirmed if the gateway session expired");
   const signedOut = pair(loggedOut, "__Host-stackhub_signed_out=");
-  const waiting = await request("/login", { headers: { cookie: signedOut } });
-  assert.equal(waiting.status, 200, "an existing hosted session must not undo logout");
-  const link = (await waiting.text()).match(/href="(\/login\?signin=[A-Za-z0-9_-]{43})"/)[1];
-  assert.equal((await request("/login?signin=other", { headers: { cookie: signedOut } })).status, 200);
-  const explicit = await request(link, { headers: { cookie: signedOut } });
+  const explicit = await request("/login", { headers: { cookie: signedOut } });
   assert.equal(explicit.status, 200);
   assert.equal(current.requireLogin, true, "sign-in after explicit logout requests reauthentication");
+  assert.match(await explicit.text(), /document\.forms\[0\]\.submit\(\)/);
   assert.equal(explicit.headers.getSetCookie().some(value => value.startsWith("__Host-stackhub_signed_out=")), false);
   const resumed = pair(explicit, "__Host-stackhub_attempt=");
   const newSession = await complete(current.state, ticket, signedOut + "; " + resumed);

@@ -8,7 +8,7 @@ doesn't ask for a device code and needs no WorkOS client secret.
 | Route | Caller | Behavior |
 | --- | --- | --- |
 | `GET /login` | Browser | Start hosted sign-in or receive the one-time StackHub handoff |
-| `GET /logout`, `POST /logout` | Browser | Show confirmation, then revoke the session and clear cookies |
+| `POST /logout` | Browser, same origin | Revoke the session, clear cookies, and redirect to the configured return path |
 | `GET /session` | Router or app over a private route | Verify a session and return the verified issuer, subject, and email |
 | `GET /health` | Private runtime check | Check that the service is running |
 
@@ -24,7 +24,7 @@ that manifest when mounting a repository.
 - `STACK_AUTH_PUBLIC_ORIGIN`: the exact HTTPS origin, such as `https://inbox.microstacks.local`. HTTP is accepted only for literal loopback development.
 - `STACK_AUTH_BROKER_ORIGIN`: the public HTTPS StackHub origin serving the Inbox sign-in handoff.
 - `STACK_AUTH_WORKOS_ISSUER`: the WorkOS AuthKit HTTPS origin.
-- `STACK_AUTH_APP_NAME`: app name shown on the sign-out page.
+- `STACK_AUTH_APP_NAME`: app name shown in the sign-in fallback when JavaScript is disabled.
 - `STACK_AUTH_ROUTER_KEY`: a random 32-byte key, encoded as base64url, provided through the stack's secret provider. Only the router and auth component need it.
 - `STACK_AUTH_AFTER_LOGIN`, `STACK_AUTH_AFTER_LOGOUT`: fixed local return paths, defaulting to `/`. Set these to app session bridge paths when an app needs to create its own session or clear local cached data.
 
@@ -45,12 +45,11 @@ does not give an app mailbox access or sign the user out of their global
 WorkOS session. Inbox still needs a bridge to create and clear its local
 session before moving its existing sign-in flow here.
 
-After an explicit logout, `/login` shows a single sign-in link instead of
-automatically resuming a still-active hosted session. Following that link asks
-StackHub to request a fresh AuthKit login. The logout marker survives failed
-or canceled attempts and is cleared only after a new local session is created.
-An ordinary visit without that marker goes directly to AuthKit and can reuse
-an existing hosted session.
+`/login` automatically starts hosted AuthKit without showing a second sign-in
+page. After a same-origin logout, it requests a fresh AuthKit prompt instead
+of reusing the existing hosted session. The logout marker survives failed or
+canceled attempts and clears only after a new local session is created.
+Ordinary visits without that marker can still reuse a hosted session.
 
 ## Checks
 
