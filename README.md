@@ -1,9 +1,9 @@
 # StackHub Auth
 
-One mountable authentication component for Microstacks. It uses public
-WorkOS Connect with authorization code and PKCE via StackHub's public
-callback. Users sign in on hosted AuthKit using the enabled methods. The app
-doesn't ask for a device code and needs no WorkOS client secret.
+One mountable authentication component for Microstacks. In StackHub-owned
+mode it hands browser sign-in to StackHub and consumes a one-time,
+PKCE-bound return ticket. The local stack does not need an OAuth client
+secret or its own provider callback registration.
 
 | Route | Caller | Behavior |
 | --- | --- | --- |
@@ -22,17 +22,19 @@ that manifest when mounting a repository.
 ## Runtime config
 
 - `STACK_AUTH_PUBLIC_ORIGIN`: the exact HTTPS origin, such as `https://inbox.microstacks.local`. HTTP is accepted only for literal loopback development.
-- `STACK_AUTH_BROKER_ORIGIN`: the public HTTPS StackHub origin serving the Inbox sign-in handoff.
-- `STACK_AUTH_WORKOS_ISSUER`: the WorkOS AuthKit HTTPS origin.
+- `STACK_AUTH_BROKER_ORIGIN`: the public HTTPS StackHub origin serving the local sign-in handoff.
+- `STACK_AUTH_SIGN_IN_MODE=stackhub`: use StackHub-owned sign-in, with no WorkOS configuration.
+- `STACK_AUTH_ISSUER`: the expected verified issuer in StackHub-owned mode. This is the same HTTPS origin as `STACK_AUTH_BROKER_ORIGIN`.
 - `STACK_AUTH_APP_NAME`: app name shown in the sign-in fallback when JavaScript is disabled.
 - `STACK_AUTH_ROUTER_KEY`: a random 32-byte key, encoded as base64url, provided through the stack's secret provider. Only the router and auth component need it.
 - `STACK_AUTH_AFTER_LOGIN`, `STACK_AUTH_AFTER_LOGOUT`: fixed local return paths, defaulting to `/`. Set these to app session bridge paths when an app needs to create its own session or clear local cached data.
 
-In the WorkOS Dashboard, register the public StackHub callback
-`/api/auth/workos/callback` on the public Connect client used for local stacks.
+Configure the identity provider's callback on the StackHub backend only.
 There are no local URLs to register. The browser posts the sign-in attempt
 from the stack's HTTPS `.local` origin. StackHub uses that origin, not a
 destination supplied to the callback, to return the browser to `/login`.
+Legacy WorkOS builds use `STACK_AUTH_WORKOS_ISSUER` instead of setting the
+StackHub-owned mode and issuer.
 
 Keep `/session` private. Pass the browser cookie and the router key as
 `Authorization: Bearer …` to that endpoint. Only trust identity headers from
@@ -42,12 +44,12 @@ profile data, not a substitute for the stable identity.
 
 Gmail, Outlook, and other provider authorization are separate. This component
 does not give an app mailbox access or sign the user out of their global
-WorkOS session. Inbox still needs a bridge to create and clear its local
-session before moving its existing sign-in flow here.
+provider session. Apps with their own sessions use the configured local
+bridges to create and clear those sessions.
 
-`/login` automatically starts hosted AuthKit without showing a second sign-in
-page. After a same-origin logout, it requests a fresh AuthKit prompt instead
-of reusing the existing hosted session. The logout marker survives failed or
+`/login` starts hosted sign-in without showing a second local sign-in
+page. After a same-origin logout, it requests a fresh provider prompt instead
+of reusing the existing StackHub session. The logout marker survives failed or
 canceled attempts and clears only after a new local session is created.
 Ordinary visits without that marker can still reuse a hosted session.
 

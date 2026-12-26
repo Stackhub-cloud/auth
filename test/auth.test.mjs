@@ -174,3 +174,26 @@ test("session startup requires a private key and same-origin return paths", () =
   assert.throws(() => createAuthServer({ ...options, sessionKey: "weak" }));
   assert.throws(() => createAuthServer({ ...options, publicOrigin: "http://inbox.microstacks.local" }));
 });
+
+test("StackHub-owned mode uses the broker as issuer and never reaches AuthKit", async () => {
+  const local = "https://inbox.microstacks.local";
+  const state = "S".repeat(43);
+  const verifier = "V".repeat(43);
+  const client = stackhubSignIn(broker, broker, async (target, request) => {
+    assert.equal(new URL(target).origin, broker);
+    const body = JSON.parse(request.body);
+    if (target.endsWith("/attempts")) return Response.json({ attempt: brokerAttempt });
+    assert.equal(target, broker + "/api/auth/stack/local/redeem");
+    assert.equal(body.mail, true);
+    return Response.json({ identity: { ...identity, issuer: broker }, localOrigin: local,
+      mailSession: "stack_mail_session_" + "a".repeat(43) });
+  }, "stackhub");
+  const handoff = await client.authorize({ state, verifier });
+  assert.equal(handoff.start, broker + "/api/auth/stack/local/start");
+  assert.equal(handoff.issuer, broker);
+  const verified = await client.exchange({ state, verifier, ticket, publicOrigin: local });
+  assert.equal(verified.identity.issuer, broker);
+  assert.match(verified.mailSession, /^stack_mail_session_/);
+  await assert.rejects(client.exchange({ state, verifier, ticket, publicOrigin: "https://other.local" }), /Invalid StackHub identity/);
+  assert.throws(() => stackhubSignIn(broker, issuer, fetch, "stackhub"));
+});

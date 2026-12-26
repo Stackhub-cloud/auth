@@ -2,12 +2,15 @@ import { createHash } from "node:crypto";
 
 const opaque = /^[A-Za-z0-9_-]{43}$/;
 
-export function stackhubSignIn(value, expectedIssuer, fetcher = fetch) {
+export function stackhubSignIn(value, expectedIssuer, fetcher = fetch, mode = "workos") {
   const origin = new URL(value);
   const issuer = new URL(expectedIssuer);
   if (origin.protocol !== "https:" || value !== origin.origin ||
       issuer.protocol !== "https:" || expectedIssuer !== issuer.origin) throw new Error("Invalid StackHub sign-in origins");
-  const base = origin.origin + "/api/auth/workos/local";
+  if (!["workos", "stackhub"].includes(mode) || (mode === "stackhub" && issuer.origin !== origin.origin)) {
+    throw new Error("StackHub-owned sign-in requires the broker as issuer");
+  }
+  const base = origin.origin + (mode === "stackhub" ? "/api/auth/stack/local" : "/api/auth/workos/local");
 
   async function post(path, body) {
     const response = await fetcher(base + path, {
