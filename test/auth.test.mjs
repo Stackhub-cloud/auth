@@ -17,6 +17,8 @@ const pair = (response, prefix) => response.headers.getSetCookie().find(value =>
 test("one component owns login, private session checks, and revocable logout", async t => {
   let time = Date.now();
   let exchanges = 0;
+  let mailProofs = 0;
+  let revoked = false;
   let current;
   // Use an HTTPS configuration to verify secure cookies; the isolated test listener
   // uses HTTP and forwards headers just as the TLS-terminating gateway would.
@@ -29,9 +31,19 @@ test("one component owns login, private session checks, and revocable logout", a
         return { start: startURL, attempt: brokerAttempt, issuer };
       },
       async exchange(options) {
-        assert.deepEqual(options, { state: current.state, verifier: current.verifier, ticket });
+        assert.deepEqual(options, { state: current.state, verifier: current.verifier, ticket, publicOrigin });
         exchanges++;
-        return { identity, proof: "fixture-proof", microsoftProof: "stack_microsoft_" + "a".repeat(43) };
+        return { identity, proof: "fixture-proof", microsoftProof: "stack_microsoft_" + "a".repeat(43), mailSession: "private-session" };
+      },
+      async mailProof({ mailSession, profile, owner }) {
+        assert.equal(mailSession, "private-session");
+        assert.equal(profile, "gmail-api");
+        assert.equal(owner, "a".repeat(64));
+        return "mail-proof-" + ++mailProofs;
+      },
+      async revokeMail(mailSession) {
+        assert.equal(mailSession, "private-session");
+        revoked = true;
       },
     },
   }).listen(0, "127.0.0.1");
@@ -92,6 +104,13 @@ test("one component owns login, private session checks, and revocable logout", a
   });
   assert.deepEqual(await microsoft.json(), { ...identity, proof: "stack_microsoft_" + "a".repeat(43) });
   assert.equal((await request("/session?proof=microsoft", { headers: { cookie: signedIn } })).status, 404);
+  const mailHeaders = { cookie: signedIn, "X-StackHub-Mail-Profile": "gmail-api", "X-StackHub-Mail-Owner": "a".repeat(64) };
+  assert.equal((await request("/session?proof=mail", { headers: mailHeaders })).status, 404);
+  time += 10 * 60_000;
+  for (const i of [1, 2]) {
+    const result = await request("/session?proof=mail", { headers: { ...mailHeaders, Authorization: "Bearer " + routerKey } });
+    assert.deepEqual(await result.json(), { ...identity, proof: "mail-proof-" + i });
+  }
 
   const signOut = await request("/logout", { headers: { cookie: signedIn } });
   assert.equal(signOut.status, 405);
@@ -102,6 +121,7 @@ test("one component owns login, private session checks, and revocable logout", a
   assert.equal(loggedOut.headers.get("location"), "/");
   assert.match(loggedOut.headers.getSetCookie()[0], /Max-Age=0/);
   assert.equal((await session(signedIn)).status, 401, "replaying the old cookie fails");
+  assert.equal(revoked, true);
   const signedOut = pair(loggedOut, "__Host-stackhub_signed_out=");
   const explicit = await request("/login", { headers: { cookie: signedOut } });
   assert.equal(explicit.status, 200);
@@ -135,7 +155,7 @@ test("the browser receives only a StackHub start URL and redemption returns a ve
       return Response.json({ attempt: brokerAttempt });
     }
     assert.equal(url.pathname, "/api/auth/workos/local/redeem");
-    assert.deepEqual(JSON.parse(options.body), { ticket, state, verifier });
+    assert.deepEqual(JSON.parse(options.body), { ticket, state, verifier, mail: true });
     return Response.json({ identity: details, proof: "fixture-proof" });
   });
   assert.deepEqual(await provider.authorize({ state, verifier }), { start: startURL, attempt: brokerAttempt, issuer });

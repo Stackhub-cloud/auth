@@ -25,18 +25,30 @@ export function stackhubSignIn(value, expectedIssuer, fetcher = fetch) {
       if (typeof attempt !== "string" || !opaque.test(attempt)) throw new Error("Invalid StackHub attempt");
       return { start: base + "/start", attempt, issuer: issuer.origin };
     },
-    async exchange({ ticket, state, verifier }) {
-      const { identity, proof, microsoftProof } = await post("/redeem", { ticket, state, verifier });
+    async exchange({ ticket, state, verifier, publicOrigin }) {
+      const { identity, proof, microsoftProof, mailSession, localOrigin } =
+        await post("/redeem", { ticket, state, verifier, mail: true });
       if (identity?.issuer !== expectedIssuer || typeof identity.subject !== "string" ||
           !/^user_[A-Za-z0-9]{1,128}$/.test(identity.subject) ||
           typeof identity.email !== "string" || identity.email.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(identity.email) ||
           typeof identity.name !== "string" || identity.name.length > 150 ||
           (proof !== undefined && (typeof proof !== "string" || proof.length > 16384)) ||
-          (microsoftProof !== undefined && (typeof microsoftProof !== "string" || !/^stack_microsoft_[A-Za-z0-9_-]{43}$/.test(microsoftProof)))) {
+          (microsoftProof !== undefined && (typeof microsoftProof !== "string" || !/^stack_microsoft_[A-Za-z0-9_-]{43}$/.test(microsoftProof))) ||
+          (mailSession !== undefined && (typeof mailSession !== "string" ||
+            !/^stack_mail_session_[A-Za-z0-9_-]{43}$/.test(mailSession) || localOrigin !== publicOrigin))) {
         throw new Error("Invalid StackHub identity");
       }
       const { subject, email, name } = identity;
-      return { identity: { issuer: expectedIssuer, subject, email, name }, proof, ...(microsoftProof && { microsoftProof }) };
+      return { identity: { issuer: expectedIssuer, subject, email, name }, proof,
+        ...(microsoftProof && { microsoftProof }), ...(mailSession && { mailSession }) };
+    },
+    async mailProof({ mailSession, profile, owner }) {
+      const { proof } = await post("/mail-proof", { mailSession, profile, owner });
+      if (typeof proof !== "string" || !/^stack_mail_[A-Za-z0-9_-]{43}$/.test(proof)) throw new Error("Invalid mailbox proof");
+      return proof;
+    },
+    async revokeMail(mailSession) {
+      await post("/mail-revoke", { mailSession });
     },
   };
 }

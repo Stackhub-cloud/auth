@@ -104,6 +104,16 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
         if (!session) return json(401, { error: "not_signed_in" });
         const identityHeaders = { "X-StackHub-Subject": encodeURIComponent(session.identity.subject),
           "X-StackHub-Issuer": session.identity.issuer };
+        if (search === "?proof=mail") {
+          const profile = req.headers["x-stackhub-mail-profile"];
+          const owner = req.headers["x-stackhub-mail-owner"];
+          if (!["gmail-api", "gmail-imap", "microsoft"].includes(profile) || typeof owner !== "string" || !/^[a-f0-9]{64}$/.test(owner)) {
+            return json(400, { error: "invalid_mail_request" });
+          }
+          if (!session.mailSession || !provider.mailProof) return json(401, { error: "not_signed_in_for_mail" });
+          const proof = await provider.mailProof({ mailSession: session.mailSession, profile, owner });
+          return json(200, { ...session.identity, proof }, identityHeaders);
+        }
         const proof = search === "?proof=microsoft" ? session.microsoftProof : search === "?proof=1" ? session.proof : undefined;
         return json(200, { ...session.identity, ...(proof && { proof }) }, identityHeaders);
       }
@@ -120,10 +130,12 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
             return redirect("/login?retry=1", [clearAttempt()]);
           }
           try {
-            const { identity, proof, microsoftProof } = await provider.exchange({ ticket, state: attempt.state, verifier: attempt.verifier });
+            const { identity, proof, microsoftProof, mailSession } = await provider.exchange({
+              ticket, state: attempt.state, verifier: attempt.verifier, publicOrigin,
+            });
             if (!identity || sessions.size >= 4096) return redirect("/login?retry=1", [clearAttempt()]);
             const token = random();
-            sessions.set(key(token), { identity, proof, microsoftProof, expires: now() + sessionTTL * 1000 });
+            sessions.set(key(token), { identity, proof, microsoftProof, mailSession, expires: now() + sessionTTL * 1000 });
             return redirect(loginReturn, [setCookie(sessionName, token, sessionTTL), clearAttempt(),
               ...(signedOut ? [setCookie(signedOutName, "", 0)] : [])]);
           } catch {
@@ -153,6 +165,7 @@ export function createAuthServer({ provider, publicOrigin, sessionKey, appName =
       if (action !== "logout") return write(400);
       if (sessionToken) sessions.delete(key(sessionToken));
       if (attemptToken) attempts.delete(key(attemptToken));
+      if (session?.mailSession && provider.revokeMail) await provider.revokeMail(session.mailSession).catch(() => {});
       return redirect(logoutReturn, [setCookie(sessionName, "", 0), clearAttempt(),
         setCookie(signedOutName, random(), 30 * 24 * 60 * 60)]);
     } catch {
