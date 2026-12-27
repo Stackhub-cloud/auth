@@ -53,6 +53,24 @@ of reusing the existing StackHub session. The logout marker survives failed or
 canceled attempts and clears only after a new local session is created.
 Ordinary visits without that marker can still reuse a hosted session.
 
+### Optional setup dependency
+
+Set `STACK_AUTH_SETUP_PATH` to a same-origin browser route and
+`STACK_AUTH_SETUP_CHECK_URL` to a private loopback link. The signed-in
+browser goes to the setup route and returns to `/login/complete`. Auth
+calls the readiness endpoint using the verified session cookie. A 204
+continues to `STACK_AUTH_AFTER_LOGIN`; 409 returns to setup. The browser
+cannot assert that setup succeeded.
+
+On a single-node stack, `STACK_AUTH_SESSION_DIR` can project the verified
+issuer, subject, and expiry into a local volume for a trusted dependency.
+Names are hashes of the opaque cookie, not the cookie itself. The reader
+must verify the current generation and expiry and mount the volume read-only.
+Logout removes the record; restarting Auth invalidates the generation.
+`STACK_AUTH_ROUTER_KEY_FILE` can generate a key on a volume shared privately
+with the router. `STACK_AUTH_APP_SIGNOUT_PATH` optionally exposes a
+same-origin JSON sign-out route for stock Open WebUI.
+
 ## Checks
 
 ```sh

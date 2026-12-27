@@ -14,6 +14,39 @@ const brokerAttempt = "A".repeat(43);
 const identity = { issuer, subject: "user_fixture", email: "user@example.test", name: "User" };
 const pair = (response, prefix) => response.headers.getSetCookie().find(value => value.startsWith(prefix))?.split(";")[0];
 
+test('optional setup resumes into the app only after the private readiness check', async t => {
+  let flow, ready = false, saved;
+  const server = createAuthServer({ publicOrigin: 'https://chat.microstacks.local', sessionKey: routerKey,
+    setupPath: '/models/connect?handoff=1', afterLogin: '/', appSignout: '/api/v1/auths/signout',
+    setupReady: cookie => {
+      assert.equal(cookie, '__Host-stackhub_session=' + saved);
+      return ready;
+    },
+    sessionFiles: { save: async token => { saved = token; }, remove: async () => { saved = undefined; } },
+    provider: {
+      async authorize(options) { flow = options; return { start: startURL, issuer, attempt: brokerAttempt }; },
+      async exchange() { return { identity }; },
+    },
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const req = (path, cookie, extra = {}) => fetch(url + path, { redirect: 'manual', ...extra,
+    headers: { ...(cookie && { cookie }), ...extra.headers } });
+  assert.equal((await req('/login/complete?success=true')).headers.get('location'), '/login');
+  const start = await req('/login');
+  const done = await req('/login?' + new URLSearchParams({ state: flow.state, ticket }), pair(start, '__Host-stackhub_attempt='));
+  assert.equal(done.headers.get('location'), '/models/connect?handoff=1');
+  const cookie = pair(done, '__Host-stackhub_session=');
+  assert.equal((await req('/login/complete?success=true', cookie)).headers.get('location'), '/models/connect?handoff=1');
+  ready = true;
+  assert.equal((await req('/login/complete', cookie)).headers.get('location'), '/');
+  const logout = await req('/api/v1/auths/signout', cookie, { method: 'POST', headers: { origin: 'https://chat.microstacks.local' } });
+  assert.equal(logout.status, 200);
+  assert.equal(saved, undefined);
+  assert.equal((await req('/login/complete', cookie)).headers.get('location'), '/login');
+});
+
 test("one component owns login, private session checks, and revocable logout", async t => {
   let time = Date.now();
   let exchanges = 0;
